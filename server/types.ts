@@ -10,9 +10,13 @@ export type CallStatus =
   | 'busy'
   | 'failed';
 
+export type AuthChannel = 'phone' | 'email';
+
 export interface SessionUser {
   id: string;
-  phone: string;
+  phone?: string;
+  email?: string;
+  authProvider?: 'phone' | 'google';
   displayName: string;
   avatarColor: string;
   avatarUrl?: string;
@@ -21,7 +25,9 @@ export interface SessionUser {
 
 export interface UserAccount {
   id: string;
-  phone: string;
+  phone?: string;
+  email?: string;
+  authProvider: 'phone' | 'google';
   displayName: string;
   avatarColor: string;
   avatarUrl?: string;
@@ -35,6 +41,7 @@ export interface SavedContact {
   ownerId: string;
   contactName: string;
   phone: string;
+  email?: string;
   createdAt: string;
 }
 
@@ -42,6 +49,7 @@ export interface ContactSummary {
   id: string;
   contactName: string;
   phone: string;
+  email?: string;
   isRegistered: boolean;
   linkedUserId?: string;
   displayName?: string;
@@ -149,7 +157,9 @@ export interface StoreData {
 
 export interface SessionTokenPayload {
   userId: string;
-  phone: string;
+  phone?: string;
+  email?: string;
+  authProvider?: 'phone' | 'google';
   displayName: string;
   avatarColor: string;
   avatarUrl?: string;
@@ -160,7 +170,8 @@ export interface SessionTokenPayload {
 
 export interface OnboardingTokenPayload {
   purpose: 'onboarding';
-  phone: string;
+  channel: AuthChannel;
+  target: string;
   iat: number;
   exp: number;
 }

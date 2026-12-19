@@ -10,9 +10,13 @@ export type CallStatus =
   | 'busy'
   | 'failed';
 
+export type AuthChannel = 'phone' | 'email';
+
 export interface SessionUser {
   id: string;
-  phone: string;
+  phone?: string;
+  email?: string;
+  authProvider?: 'phone' | 'google';
   displayName: string;
   avatarColor: string;
   avatarUrl?: string;
@@ -23,6 +27,7 @@ export interface ContactSummary {
   id: string;
   contactName: string;
   phone: string;
+  email?: string;
   isRegistered: boolean;
   linkedUserId?: string;
   displayName?: string;

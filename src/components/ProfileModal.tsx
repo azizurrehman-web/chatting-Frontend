@@ -139,7 +139,9 @@ export function ProfileModal({ open, token, user, onClose, onSave }: ProfileModa
               </button>
             )}
           </div>
-          <p className="font-mono text-xs text-[#667781] dark:text-[#8696a0]">{user.phone}</p>
+          <p className="font-mono text-xs text-[#667781] dark:text-[#8696a0]">
+            {user.phone || user.email}
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">

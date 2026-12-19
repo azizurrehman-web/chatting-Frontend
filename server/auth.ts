@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { Request, Response, NextFunction } from 'express';
 import type {
+  AuthChannel,
   OnboardingTokenPayload,
   SessionTokenPayload,
   SessionUser,
@@ -39,10 +40,17 @@ export function pickAvatarColor(seed: string): string {
 export function normalizePhone(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
-  const hasPlus = trimmed.startsWith('+');
   const digits = trimmed.replace(/\D/g, '');
   if (digits.length < 7 || digits.length > 15) return null;
-  return hasPlus ? `+${digits}` : `+${digits}`;
+  return `+${digits}`;
+}
+
+export function normalizeEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return null;
+  if (trimmed.length > 120) return null;
+  return trimmed;
 }
 
 export function formatPhoneDisplay(phone: string): string {
@@ -127,6 +135,8 @@ export function issueSessionToken(user: SessionUser): string {
   const payload: SessionTokenPayload = {
     userId: user.id,
     phone: user.phone,
+    email: user.email,
+    authProvider: user.authProvider,
     displayName: user.displayName,
     avatarColor: user.avatarColor,
     avatarUrl: user.avatarUrl,
@@ -143,7 +153,7 @@ export function verifySessionToken(token: string | undefined | null): SessionUse
   if (
     !parsed ||
     !parsed.userId ||
-    !parsed.phone ||
+    (!parsed.phone && !parsed.email) ||
     !parsed.displayName ||
     !parsed.avatarColor ||
     typeof parsed.exp !== 'number'
@@ -154,18 +164,24 @@ export function verifySessionToken(token: string | undefined | null): SessionUse
   return {
     id: parsed.userId,
     phone: parsed.phone,
+    email: parsed.email,
+    authProvider: parsed.authProvider,
     displayName: parsed.displayName,
     avatarColor: parsed.avatarColor,
     avatarUrl: sanitizeAvatarUrl(parsed.avatarUrl),
-    description: typeof parsed.description === 'string' ? sanitizeDescription(parsed.description) : undefined,
+    description:
+      typeof parsed.description === 'string'
+        ? sanitizeDescription(parsed.description)
+        : undefined,
   };
 }
 
-export function issueOnboardingToken(phone: string): string {
+export function issueOnboardingToken(channel: AuthChannel, target: string): string {
   const now = Date.now();
   const payload: OnboardingTokenPayload = {
     purpose: 'onboarding',
-    phone,
+    channel,
+    target,
     iat: now,
     exp: now + ONBOARDING_TTL_MS,
   };
@@ -173,13 +189,21 @@ export function issueOnboardingToken(phone: string): string {
   return `${encoded}.${sign(encoded)}`;
 }
 
-export function verifyOnboardingToken(token: string | undefined | null): string | null {
+export function verifyOnboardingToken(
+  token: string | undefined | null,
+): { channel: AuthChannel; target: string } | null {
   const parsed = verifySignedPayload<OnboardingTokenPayload>(token);
-  if (!parsed || parsed.purpose !== 'onboarding' || !parsed.phone || typeof parsed.exp !== 'number') {
+  if (
+    !parsed ||
+    parsed.purpose !== 'onboarding' ||
+    (parsed.channel !== 'phone' && parsed.channel !== 'email') ||
+    !parsed.target ||
+    typeof parsed.exp !== 'number'
+  ) {
     return null;
   }
   if (Date.now() > parsed.exp) return null;
-  return parsed.phone;
+  return { channel: parsed.channel, target: parsed.target };
 }
 
 export function extractBearerToken(headerValue: string | undefined): string | null {

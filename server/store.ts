@@ -161,7 +161,12 @@ class JsonStore {
 
   // --- Accounts ---
   public findAccountByPhone(phone: string): UserAccount | undefined {
-    return this.data.accounts.find((acc) => acc.phone === phone);
+    return this.data.accounts.find((acc) => acc.phone && acc.phone === phone);
+  }
+
+  public findAccountByEmail(email: string): UserAccount | undefined {
+    const lower = email.toLowerCase();
+    return this.data.accounts.find((acc) => acc.email && acc.email.toLowerCase() === lower);
   }
 
   public findAccountById(userId: string): UserAccount | undefined {
@@ -169,12 +174,18 @@ class JsonStore {
   }
 
   public upsertAccount(params: {
-    phone: string;
+    phone?: string;
+    email?: string;
+    authProvider: 'phone' | 'google';
     displayName: string;
     avatarUrl?: string;
     description?: string;
   }): UserAccount {
-    const existing = this.findAccountByPhone(params.phone);
+    const existing = params.phone
+      ? this.findAccountByPhone(params.phone)
+      : params.email
+        ? this.findAccountByEmail(params.email)
+        : undefined;
     const now = new Date().toISOString();
     if (existing) {
       existing.displayName = params.displayName;
@@ -190,11 +201,14 @@ class JsonStore {
     }
 
     const id = `usr_${crypto.randomBytes(8).toString('hex')}`;
+    const seed = params.phone || params.email || id;
     const account: UserAccount = {
       id,
       phone: params.phone,
+      email: params.email?.toLowerCase(),
+      authProvider: params.authProvider,
       displayName: params.displayName,
-      avatarColor: pickAvatarColor(id + params.phone),
+      avatarColor: pickAvatarColor(id + seed),
       avatarUrl: params.avatarUrl,
       description: params.description || 'Hey there! I am using HM Chat.',
       createdAt: now,
@@ -235,10 +249,15 @@ class JsonStore {
   public addContactForUser(params: {
     ownerId: string;
     contactName: string;
-    phone: string;
+    phone?: string;
+    email?: string;
   }): { contact: SavedContact; created: boolean } {
     const list = this.data.contacts[params.ownerId] ?? [];
-    const existing = list.find((c) => c.phone === params.phone);
+    const existing = list.find(
+      (c) =>
+        (params.phone && c.phone && c.phone === params.phone) ||
+        (params.email && c.email && c.email.toLowerCase() === params.email.toLowerCase()),
+    );
     if (existing) {
       existing.contactName = params.contactName.slice(0, 48);
       this.data.contacts[params.ownerId] = list;
@@ -249,7 +268,8 @@ class JsonStore {
       id: `cnt_${crypto.randomBytes(6).toString('hex')}`,
       ownerId: params.ownerId,
       contactName: params.contactName.slice(0, 48),
-      phone: params.phone,
+      phone: params.phone || '',
+      email: params.email?.toLowerCase(),
       createdAt: new Date().toISOString(),
     };
     list.push(contact);

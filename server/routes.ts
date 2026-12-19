@@ -8,6 +8,7 @@ import {
   hashOtp,
   issueOnboardingToken,
   issueSessionToken,
+  normalizeEmail,
   normalizePhone,
   requireAuth,
   sanitizeAvatarUrl,
@@ -18,10 +19,11 @@ import {
   verifySessionToken,
   type AuthenticatedRequest,
 } from './auth.ts';
+import { isEmailConfigured, sendOtpEmail } from './email.ts';
 import { isSmsConfigured, sendOtpSms } from './sms.ts';
 import type { RealtimeHub } from './socket.ts';
 import { store } from './store.ts';
-import type { RoomKind, SessionUser } from './types.ts';
+import type { AuthChannel, RoomKind, SessionUser } from './types.ts';
 import {
   avatarUpload,
   getAvatarContentType,
@@ -63,6 +65,23 @@ function getIceServers(): RTCIceServer[] {
   }
 }
 
+function resolveAuthTarget(body: Record<string, unknown> | undefined): {
+  channel: AuthChannel;
+  target: string;
+} | null {
+  const rawChannel = body?.channel;
+  const wantEmail =
+    rawChannel === 'email' ||
+    (rawChannel !== 'phone' && typeof body?.email === 'string' && body.email.trim().length > 0);
+
+  if (wantEmail) {
+    const email = normalizeEmail(body?.email);
+    return email ? { channel: 'email', target: email } : null;
+  }
+  const phone = normalizePhone(body?.phone);
+  return phone ? { channel: 'phone', target: phone } : null;
+}
+
 export function createApiRouter(hub: RealtimeHub): express.Router {
   const router = express.Router();
   const bootedAt = Date.now();
@@ -91,84 +110,123 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
     res.type('text/plain; charset=utf-8').send(fs.readFileSync(readmePath, 'utf8'));
   });
 
-  // 2. Phone Number + Real SMS Verification Code Authentication Flow
+  // 2. Phone Number (SMS) OR Google Gmail (SMTP) OTP Authentication
   router.post('/auth/request-otp', async (req: Request, res: Response) => {
-    const phone = normalizePhone(req.body?.phone);
-    if (!phone) {
-      res.status(400).json({ error: 'Enter a valid phone number (7 to 15 digits).' });
-      return;
-    }
-
-    if (!isSmsConfigured()) {
-      res.status(503).json({
+    const resolved = resolveAuthTarget(req.body);
+    if (!resolved) {
+      res.status(400).json({
         error:
-          'SMS gateway is not configured yet. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER in server secrets so OTP codes are sent only to the phone number.',
+          req.body?.channel === 'email'
+            ? 'Enter a valid Gmail / email address.'
+            : 'Enter a valid phone number (7 to 15 digits).',
       });
       return;
     }
 
+    const { channel, target } = resolved;
+    const challengeKey = `${channel}:${target}`;
     const code = generateOtpCode();
-    try {
-      await sendOtpSms(phone, code);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to send SMS verification code.';
-      res.status(502).json({ error: msg });
-      return;
+
+    if (channel === 'phone') {
+      if (!isSmsConfigured()) {
+        res.status(503).json({
+          error:
+            'SMS gateway is not configured yet. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_FROM_NUMBER in server secrets so OTP codes are sent only to your phone number.',
+        });
+        return;
+      }
+      try {
+        await sendOtpSms(target, code);
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Unable to send SMS verification code.',
+        });
+        return;
+      }
+    } else {
+      if (!isEmailConfigured()) {
+        res.status(503).json({
+          error:
+            'Gmail/Email OTP is not configured yet. Add SMTP_USER and SMTP_PASS (Gmail App Password) in server secrets so OTP codes are sent only to your Gmail inbox.',
+        });
+        return;
+      }
+      try {
+        await sendOtpEmail(target, code);
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Unable to send Gmail verification code.',
+        });
+        return;
+      }
     }
 
-    otpChallenges.set(phone, {
-      hash: hashOtp(phone, code),
+    otpChallenges.set(challengeKey, {
+      hash: hashOtp(challengeKey, code),
       expiresAt: Date.now() + OTP_TTL_MS,
       attempts: 0,
       sentAt: Date.now(),
     });
 
-    const existing = store.findAccountByPhone(phone);
-    // Never return the OTP code in the HTTP response or logs — SMS only.
+    const existing =
+      channel === 'phone'
+        ? store.findAccountByPhone(target)
+        : store.findAccountByEmail(target);
+
+    // Never return OTP codes in HTTP responses or logs — SMS / Gmail inbox only.
     res.json({
       ok: true,
-      phone,
+      channel,
+      target,
       expiresInSec: Math.round(OTP_TTL_MS / 1000),
       isExistingUser: Boolean(existing),
     });
   });
 
   router.post('/auth/verify-otp', (req: Request, res: Response) => {
-    const phone = normalizePhone(req.body?.phone);
+    const resolved = resolveAuthTarget(req.body);
     const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
-    if (!phone || !/^\d{6}$/.test(code)) {
+    if (!resolved || !/^\d{6}$/.test(code)) {
       res.status(400).json({ error: 'Enter the 6-digit verification code.' });
       return;
     }
 
-    const challenge = otpChallenges.get(phone);
+    const { channel, target } = resolved;
+    const challengeKey = `${channel}:${target}`;
+    const challenge = otpChallenges.get(challengeKey);
     if (!challenge) {
       res.status(400).json({ error: 'Request a new verification code first.' });
       return;
     }
     if (Date.now() > challenge.expiresAt) {
-      otpChallenges.delete(phone);
+      otpChallenges.delete(challengeKey);
       res.status(400).json({ error: 'Verification code expired. Please request a new one.' });
       return;
     }
     if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
-      otpChallenges.delete(phone);
+      otpChallenges.delete(challengeKey);
       res.status(429).json({ error: 'Too many invalid attempts. Request a new code.' });
       return;
     }
 
     challenge.attempts += 1;
-    if (!verifyOtpHash(phone, code, challenge.hash)) {
+    if (!verifyOtpHash(challengeKey, code, challenge.hash)) {
       res.status(401).json({ error: 'Incorrect verification code. Please try again.' });
       return;
     }
 
-    otpChallenges.delete(phone);
-    const existing = store.findAccountByPhone(phone);
+    otpChallenges.delete(challengeKey);
+    const existing =
+      channel === 'phone'
+        ? store.findAccountByPhone(target)
+        : store.findAccountByEmail(target);
+
     if (existing && existing.displayName) {
       const user: SessionUser = {
         id: existing.id,
         phone: existing.phone,
+        email: existing.email,
+        authProvider: existing.authProvider,
         displayName: existing.displayName,
         avatarColor: existing.avatarColor,
         avatarUrl: existing.avatarUrl,
@@ -179,24 +237,25 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
         isNewUser: false,
         token,
         user,
-        onboardingToken: issueOnboardingToken(phone),
+        onboardingToken: issueOnboardingToken(channel, target),
       });
       return;
     }
 
     res.json({
       isNewUser: true,
-      phone,
-      onboardingToken: issueOnboardingToken(phone),
+      channel,
+      target,
+      onboardingToken: issueOnboardingToken(channel, target),
     });
   });
 
   router.post('/auth/complete-profile', (req: Request, res: Response) => {
     const onboardingToken =
       typeof req.body?.onboardingToken === 'string' ? req.body.onboardingToken : '';
-    const phone = verifyOnboardingToken(onboardingToken);
-    if (!phone) {
-      res.status(401).json({ error: 'Verification session expired. Verify your number again.' });
+    const verified = verifyOnboardingToken(onboardingToken);
+    if (!verified) {
+      res.status(401).json({ error: 'Verification session expired. Verify again.' });
       return;
     }
 
@@ -209,7 +268,9 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
     const avatarUrl = sanitizeAvatarUrl(req.body?.avatarUrl);
     const description = sanitizeDescription(req.body?.description);
     const account = store.upsertAccount({
-      phone,
+      phone: verified.channel === 'phone' ? verified.target : undefined,
+      email: verified.channel === 'email' ? verified.target : undefined,
+      authProvider: verified.channel === 'email' ? 'google' : 'phone',
       displayName,
       avatarUrl,
       description: description || 'Hey there! I am using HM Chat.',
@@ -218,6 +279,8 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
     const user: SessionUser = {
       id: account.id,
       phone: account.phone,
+      email: account.email,
+      authProvider: account.authProvider,
       displayName: account.displayName,
       avatarColor: account.avatarColor,
       avatarUrl: account.avatarUrl,
@@ -228,7 +291,7 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
     res.status(201).json({ token, user });
   });
 
-  // 3. Avatar DP Upload & Safe Serving (allows authenticated OR onboarding token)
+  // 3. Avatar DP Upload & Safe Serving (authenticated OR onboarding token)
   router.post(
     '/media/avatar',
     (req: Request, res: Response, next: NextFunction) => {
@@ -238,10 +301,10 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
         typeof req.headers['x-onboarding-token'] === 'string'
           ? req.headers['x-onboarding-token']
           : '';
-      const onboardingPhone = verifyOnboardingToken(onboardingHeader);
+      const onboardingVerified = verifyOnboardingToken(onboardingHeader);
 
-      if (!sessionUser && !onboardingPhone) {
-        res.status(401).json({ error: 'Authentication or phone verification required.' });
+      if (!sessionUser && !onboardingVerified) {
+        res.status(401).json({ error: 'Authentication or verification required.' });
         return;
       }
 
@@ -374,6 +437,8 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
     const user: SessionUser = {
       id: updated.id,
       phone: updated.phone,
+      email: updated.email,
+      authProvider: updated.authProvider,
       displayName: updated.displayName,
       avatarColor: updated.avatarColor,
       avatarUrl: updated.avatarUrl,
@@ -390,17 +455,28 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
 
   router.post('/contacts', requireAuth, (req: AuthenticatedRequest, res: Response) => {
     const contactName = sanitizeDisplayName(req.body?.name);
-    const phone = normalizePhone(req.body?.phone);
     if (contactName.length < 1) {
       res.status(400).json({ error: 'Enter a contact name.' });
       return;
     }
-    if (!phone) {
-      res.status(400).json({ error: 'Enter a valid phone number (7 to 15 digits).' });
+
+    const rawIdentifier =
+      typeof req.body?.email === 'string' && req.body.email.trim()
+        ? req.body.email
+        : typeof req.body?.phone === 'string'
+          ? req.body.phone
+          : '';
+
+    const isEmail = rawIdentifier.includes('@');
+    const phone = isEmail ? undefined : (normalizePhone(rawIdentifier) ?? undefined);
+    const email = isEmail ? (normalizeEmail(rawIdentifier) ?? undefined) : undefined;
+
+    if (!phone && !email) {
+      res.status(400).json({ error: 'Enter a valid phone number or Gmail address.' });
       return;
     }
-    if (phone === req.user!.phone) {
-      res.status(400).json({ error: 'You cannot add your own phone number.' });
+    if ((phone && phone === req.user!.phone) || (email && email === req.user!.email)) {
+      res.status(400).json({ error: 'You cannot add your own account as a contact.' });
       return;
     }
 
@@ -408,6 +484,7 @@ export function createApiRouter(hub: RealtimeHub): express.Router {
       ownerId: req.user!.id,
       contactName,
       phone,
+      email,
     });
     const enriched = hub.enrichContacts(req.user!.id).find((c) => c.id === contact.id);
     res.status(201).json({ contact: enriched });

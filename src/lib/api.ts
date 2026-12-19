@@ -33,25 +33,32 @@ async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
-export async function requestOtp(phone: string): Promise<{
+export async function requestOtp(payload: {
+  channel: 'phone' | 'email';
+  phone?: string;
+  email?: string;
+}): Promise<{
   ok: boolean;
-  phone: string;
+  channel: 'phone' | 'email';
+  target: string;
   expiresInSec: number;
   isExistingUser: boolean;
 }> {
   const res = await fetch(`${API_BASE}/api/auth/request-otp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phone }),
+    body: JSON.stringify(payload),
   });
   return parseJsonOrThrow(res);
 }
 
-export async function verifyOtp(
-  phone: string,
-  code: string,
-): Promise<
-  | { isNewUser: true; phone: string; onboardingToken: string }
+export async function verifyOtp(payload: {
+  channel: 'phone' | 'email';
+  phone?: string;
+  email?: string;
+  code: string;
+}): Promise<
+  | { isNewUser: true; channel: 'phone' | 'email'; target: string; onboardingToken: string }
   | {
       isNewUser: false;
       token: string;
@@ -62,7 +69,7 @@ export async function verifyOtp(
   const res = await fetch(`${API_BASE}/api/auth/verify-otp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ phone, code }),
+    body: JSON.stringify(payload),
   });
   return parseJsonOrThrow(res);
 }
@@ -129,7 +136,7 @@ export async function fetchContacts(token: string): Promise<ContactSummary[]> {
 
 export async function addContactApi(
   token: string,
-  payload: { name: string; phone: string },
+  payload: { name: string; phone?: string; email?: string },
 ): Promise<ContactSummary> {
   const res = await fetch(`${API_BASE}/api/contacts`, {
     method: 'POST',

@@ -5,6 +5,7 @@ import {
   Camera,
   Check,
   FileText,
+  Mail,
   MessageSquare,
   Phone,
   User,
@@ -16,9 +17,9 @@ import {
   uploadAvatarImage,
   verifyOtp,
 } from '../lib/api.ts';
-import type { SessionUser } from '../types.ts';
+import type { AuthChannel, SessionUser } from '../types.ts';
 
-type LoginStep = 'phone' | 'otp' | 'name' | 'dp' | 'description';
+type LoginStep = 'entry' | 'otp' | 'name' | 'dp' | 'description';
 
 interface SessionGateProps {
   onAuthenticated: (token: string, user: SessionUser) => void;
@@ -34,20 +35,45 @@ const COUNTRY_CODES = [
 ];
 
 const STEPS: { id: LoginStep; label: string }[] = [
-  { id: 'phone', label: 'Number' },
-  { id: 'otp', label: 'Code' },
+  { id: 'entry', label: 'Login' },
+  { id: 'otp', label: 'OTP' },
   { id: 'name', label: 'Name' },
   { id: 'dp', label: 'DP' },
   { id: 'description', label: 'About' },
 ];
 
+function GoogleMark() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
+
 export function SessionGate({ onAuthenticated }: SessionGateProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [step, setStep] = useState<LoginStep>('phone');
+  const [step, setStep] = useState<LoginStep>('entry');
+  const [channel, setChannel] = useState<AuthChannel>('phone');
   const [countryCode, setCountryCode] = useState('+92');
   const [phoneInput, setPhoneInput] = useState('');
-  const [fullPhone, setFullPhone] = useState('');
+  const [emailInput, setEmailInput] = useState('');
+  const [target, setTarget] = useState('');
   const [otpInput, setOtpInput] = useState('');
   const [onboardingToken, setOnboardingToken] = useState<string>('');
   const [displayName, setDisplayName] = useState('');
@@ -62,26 +88,47 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
 
   const handleRequestOtp = async (e?: FormEvent) => {
     e?.preventDefault();
-    const digits = phoneInput.replace(/\D/g, '');
-    if (digits.length < 6) {
-      setError('Enter a valid phone number.');
-      return;
-    }
-    const combined = phoneInput.trim().startsWith('+')
-      ? phoneInput.trim()
-      : `${countryCode}${digits}`;
-
-    setLoading(true);
     setError(null);
-    try {
-      const res = await requestOtp(combined);
-      setFullPhone(res.phone);
-      setOtpInput('');
-      setStep('otp');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to send verification code');
-    } finally {
-      setLoading(false);
+
+    if (channel === 'phone') {
+      const digits = phoneInput.replace(/\D/g, '');
+      if (digits.length < 6) {
+        setError('Enter a valid phone number.');
+        return;
+      }
+      const combined = phoneInput.trim().startsWith('+')
+        ? phoneInput.trim()
+        : `${countryCode}${digits}`;
+
+      setLoading(true);
+      try {
+        const res = await requestOtp({ channel: 'phone', phone: combined });
+        setTarget(res.target);
+        setOtpInput('');
+        setStep('otp');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to send SMS verification code');
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      const cleaned = emailInput.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) {
+        setError('Enter a valid Google Gmail address.');
+        return;
+      }
+
+      setLoading(true);
+      try {
+        const res = await requestOtp({ channel: 'email', email: cleaned });
+        setTarget(res.target);
+        setOtpInput('');
+        setStep('otp');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to send Gmail verification code');
+      } finally {
+        setLoading(false);
+      }
     }
   };
 
@@ -89,13 +136,18 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
     e.preventDefault();
     const code = otpInput.replace(/\D/g, '').slice(0, 6);
     if (code.length !== 6) {
-      setError('Enter the 6-digit verification code sent to your number.');
+      setError('Enter the 6-digit verification code.');
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await verifyOtp(fullPhone, code);
+      const res = await verifyOtp({
+        channel,
+        phone: channel === 'phone' ? target : undefined,
+        email: channel === 'email' ? target : undefined,
+        code,
+      });
       if (!res.isNewUser) {
         onAuthenticated(res.token, res.user);
         return;
@@ -184,12 +236,12 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
               </span>
             </div>
 
-            {step !== 'phone' && (
+            {step !== 'entry' && (
               <button
                 type="button"
                 onClick={() => {
                   setError(null);
-                  if (step === 'otp') setStep('phone');
+                  if (step === 'otp') setStep('entry');
                   else if (step === 'name') setStep('otp');
                   else if (step === 'dp') setStep('name');
                   else if (step === 'description') setStep('dp');
@@ -232,44 +284,72 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
             })}
           </div>
 
-          {/* Step 1: Phone Number */}
-          {step === 'phone' && (
+          {/* Step 1: Phone Number OR Continue with Google (Gmail) */}
+          {step === 'entry' && (
             <form onSubmit={handleRequestOtp} className="mt-7 flex flex-col gap-4">
-              <div>
-                <h1 className="text-xl font-bold text-[#111b21] dark:text-[#e9edef]">
-                  Enter your phone number
-                </h1>
-                <p className="mt-1.5 text-sm text-[#54656f] dark:text-[#aebac1]">
-                  We will send a 6-digit verification code via SMS directly to this number.
-                </p>
-              </div>
+              {channel === 'phone' ? (
+                <>
+                  <div>
+                    <h1 className="text-xl font-bold text-[#111b21] dark:text-[#e9edef]">
+                      Sign in with phone number
+                    </h1>
+                    <p className="mt-1.5 text-sm text-[#54656f] dark:text-[#aebac1]">
+                      We will send a 6-digit OTP via SMS directly to this phone number.
+                    </p>
+                  </div>
 
-              <div className="flex gap-2">
-                <select
-                  aria-label="Country code"
-                  value={countryCode}
-                  onChange={(e) => setCountryCode(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-3 text-sm font-medium text-[#111b21] outline-none focus:border-[#008069] dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef]"
-                >
-                  {COUNTRY_CODES.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <div className="relative flex-1">
-                  <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#667781]" />
-                  <input
-                    type="tel"
-                    inputMode="tel"
-                    value={phoneInput}
-                    onChange={(e) => setPhoneInput(e.target.value)}
-                    placeholder="300 1234567"
-                    autoFocus
-                    className="w-full rounded-lg border border-slate-300 bg-white py-3 pl-9 pr-3 text-sm tabular-nums text-[#111b21] outline-none focus:border-[#008069] dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef]"
-                  />
-                </div>
-              </div>
+                  <div className="flex gap-2">
+                    <select
+                      aria-label="Country code"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-3 text-sm font-medium text-[#111b21] outline-none focus:border-[#008069] dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef]"
+                    >
+                      {COUNTRY_CODES.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="relative flex-1">
+                      <Phone className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#667781]" />
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        value={phoneInput}
+                        onChange={(e) => setPhoneInput(e.target.value)}
+                        placeholder="300 1234567"
+                        autoFocus
+                        className="w-full rounded-lg border border-slate-300 bg-white py-3 pl-9 pr-3 text-sm tabular-nums text-[#111b21] outline-none focus:border-[#008069] dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef]"
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <h1 className="text-xl font-bold text-[#111b21] dark:text-[#e9edef]">
+                      Continue with Google
+                    </h1>
+                    <p className="mt-1.5 text-sm text-[#54656f] dark:text-[#aebac1]">
+                      Enter your Gmail address — we will send a 6-digit OTP directly to your Gmail inbox.
+                    </p>
+                  </div>
+
+                  <div className="relative">
+                    <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#667781]" />
+                    <input
+                      type="email"
+                      inputMode="email"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="name@gmail.com"
+                      autoFocus
+                      className="w-full rounded-lg border border-slate-300 bg-white py-3 pl-9 pr-3 text-sm text-[#111b21] outline-none focus:border-[#008069] dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef]"
+                    />
+                  </div>
+                </>
+              )}
 
               {error && (
                 <p className="rounded-lg bg-red-50 px-3 py-2 text-xs leading-relaxed text-red-700 dark:bg-red-950/40 dark:text-red-300">
@@ -282,21 +362,67 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
                 disabled={loading}
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#008069] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#016a57] disabled:opacity-60"
               >
-                <span>{loading ? 'Sending SMS...' : 'Send verification code'}</span>
+                <span>
+                  {loading
+                    ? channel === 'phone'
+                      ? 'Sending SMS...'
+                      : 'Sending email...'
+                    : 'Send verification code'}
+                </span>
                 <ArrowRight className="h-4 w-4" />
               </button>
+
+              <div className="flex items-center gap-3 py-1">
+                <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
+                <span className="text-xs text-[#667781] dark:text-[#8696a0]">or</span>
+                <div className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
+              </div>
+
+              {channel === 'phone' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setChannel('email');
+                  }}
+                  className="inline-flex items-center justify-center gap-2.5 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-[#111b21] transition-colors hover:bg-slate-50 dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef] dark:hover:bg-[#32434d]"
+                >
+                  <GoogleMark />
+                  <span>Continue with Google</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setChannel('phone');
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-[#111b21] transition-colors hover:bg-slate-50 dark:border-white/15 dark:bg-[#2a3942] dark:text-[#e9edef] dark:hover:bg-[#32434d]"
+                >
+                  <Phone className="h-4 w-4 text-[#008069] dark:text-[#00a884]" />
+                  <span>Use phone number instead</span>
+                </button>
+              )}
             </form>
           )}
 
-          {/* Step 2: Verification Code (SMS Only — never shown inside app) */}
+          {/* Step 2: OTP Verification (Strictly SMS or Gmail inbox — never shown inside app) */}
           {step === 'otp' && (
             <form onSubmit={handleVerifyOtp} className="mt-7 flex flex-col gap-4">
               <div>
                 <h1 className="text-xl font-bold text-[#111b21] dark:text-[#e9edef]">
-                  Verify {fullPhone}
+                  Verify {target}
                 </h1>
                 <p className="mt-1.5 text-sm text-[#54656f] dark:text-[#aebac1]">
-                  Check your SMS messages on <strong>{fullPhone}</strong> and enter the 6-digit code below.
+                  {channel === 'phone' ? (
+                    <>
+                      Check your SMS messages on <strong>{target}</strong> and enter the 6-digit code below.
+                    </>
+                  ) : (
+                    <>
+                      Check your Gmail inbox at <strong>{target}</strong> and enter the 6-digit code below.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -328,12 +454,12 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
                 disabled={loading}
                 className="text-xs font-medium text-[#008069] hover:underline dark:text-[#00a884]"
               >
-                Resend SMS code
+                {channel === 'phone' ? 'Resend SMS code' : 'Resend Gmail code'}
               </button>
             </form>
           )}
 
-          {/* Step 3: Display Name */}
+          {/* Step 3: Name */}
           {step === 'name' && (
             <form onSubmit={handleNameNext} className="mt-7 flex flex-col gap-4">
               <div>
@@ -437,7 +563,7 @@ export function SessionGate({ onAuthenticated }: SessionGateProps) {
             </div>
           )}
 
-          {/* Step 5: Profile Description / About */}
+          {/* Step 5: About / Description */}
           {step === 'description' && (
             <form onSubmit={handleFinish} className="mt-7 flex flex-col gap-4">
               <div>

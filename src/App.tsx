@@ -244,7 +244,7 @@ export default function App() {
     );
   }, []);
 
-  // Connect Socket.io & WebRTC after phone OTP verification + profile setup
+  // Connect Socket.io & WebRTC after phone or Gmail OTP verification + profile setup
   const handleAuthenticated = (newToken: string, user: SessionUser) => {
     setToken(newToken);
     setCurrentUser(user);
@@ -704,6 +704,7 @@ export default function App() {
         avatarColor: live?.avatarColor || saved?.avatarColor || '#008069',
         avatarUrl: live?.avatarUrl || saved?.avatarUrl,
         phone: live?.phone || saved?.phone,
+        email: live?.email || saved?.email,
         status: live ? live.status : ('offline' as const),
       };
     },
@@ -733,7 +734,8 @@ export default function App() {
     return contacts.filter(
       (c) =>
         c.contactName.toLowerCase().includes(q) ||
-        c.phone.toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
         (c.displayName || '').toLowerCase().includes(q),
     );
   }, [contacts, searchQuery]);
@@ -746,7 +748,7 @@ export default function App() {
     joinRoom(roomId);
   };
 
-  const handleAddContact = async (payload: { name: string; phone: string }) => {
+  const handleAddContact = async (payload: { name: string; phone?: string; email?: string }) => {
     if (!token) return;
     const saved = await addContactApi(token, payload);
     setContacts((prev) => {
@@ -778,7 +780,7 @@ export default function App() {
 
   const handleStartChatWithContact = (contact: ContactSummary) => {
     if (!contact.isRegistered || !contact.linkedUserId) {
-      showToast(`${contact.phone} hasn't joined HM Chat yet.`, 'info');
+      showToast(`${contact.email || contact.phone} hasn't joined HM Chat yet.`, 'info');
       return;
     }
     const socket = socketRef.current;
@@ -1371,7 +1373,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setProfileOpen(true)}
-            title={`${currentUser.displayName} (${currentUser.phone}) — Edit profile`}
+            title={`${currentUser.displayName} (${currentUser.phone || currentUser.email}) — Edit profile`}
             className="pt-1"
           >
             <Avatar
@@ -1446,7 +1448,7 @@ export default function App() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
                 activeTab === 'contacts'
-                  ? 'Search saved contacts or number'
+                  ? 'Search saved contacts, number or Gmail'
                   : 'Search chats or channels'
               }
               className="w-full bg-transparent text-sm text-[#111b21] outline-none placeholder:text-[#667781] dark:text-[#e9edef] dark:placeholder:text-[#8696a0]"
@@ -1505,7 +1507,7 @@ export default function App() {
                     No saved contacts yet
                   </p>
                   <p className="mt-1 text-xs text-[#667781] dark:text-[#aebac1]">
-                    Save a friend&apos;s phone number to start chatting and calling directly.
+                    Save a friend&apos;s phone number or Gmail address to start chatting and calling directly.
                   </p>
                 </div>
                 <button
@@ -1547,8 +1549,8 @@ export default function App() {
                                 ? 'Online'
                                 : contact.status === 'in-call'
                                   ? 'In a call'
-                                  : contact.phone)
-                            : `${contact.phone} · Not registered`}
+                                  : contact.phone || contact.email)
+                            : `${contact.phone || contact.email} · Not registered`}
                         </p>
                       </div>
                     </button>
@@ -1635,7 +1637,7 @@ export default function App() {
                       Save your contacts
                     </p>
                     <p className="truncate text-[11px] text-[#54656f] dark:text-[#aebac1]">
-                      Add friends by phone number to chat privately
+                      Add friends by phone number or Gmail to chat privately
                     </p>
                   </div>
                   <button
@@ -1756,7 +1758,7 @@ export default function App() {
                             ? 'In a call'
                             : dmPeer.status === 'online'
                               ? 'Online'
-                              : dmPeer.phone || 'Offline'
+                              : dmPeer.phone || dmPeer.email || 'Offline'
                           : 'Offline'
                         : `${activeRoom.onlineCount} active · ${activeRoom.messageCount} messages`}
                   </p>

@@ -65,6 +65,8 @@ export class RealtimeHub {
     return Array.from(this.users.values()).map((rec) => ({
       id: rec.user.id,
       phone: rec.user.phone,
+      email: rec.user.email,
+      authProvider: rec.user.authProvider,
       displayName: rec.user.displayName,
       avatarColor: rec.user.avatarColor,
       avatarUrl: rec.user.avatarUrl,
@@ -79,12 +81,17 @@ export class RealtimeHub {
   public enrichContacts(ownerId: string): ContactSummary[] {
     const saved = store.getContactsForUser(ownerId);
     return saved.map((c) => {
-      const account = store.findAccountByPhone(c.phone);
+      const account = c.phone
+        ? store.findAccountByPhone(c.phone)
+        : c.email
+          ? store.findAccountByEmail(c.email)
+          : undefined;
       const liveRec = account ? this.users.get(account.id) : undefined;
       return {
         id: c.id,
         contactName: c.contactName,
         phone: c.phone,
+        email: c.email || account?.email,
         isRegistered: Boolean(account),
         linkedUserId: account?.id,
         displayName: account?.displayName,
@@ -106,6 +113,8 @@ export class RealtimeHub {
     this.io.emit('profile:updated', {
       id: user.id,
       phone: user.phone,
+      email: user.email,
+      authProvider: user.authProvider,
       displayName: user.displayName,
       avatarColor: user.avatarColor,
       avatarUrl: user.avatarUrl,
@@ -117,6 +126,8 @@ export class RealtimeHub {
     this.io.emit('profile:updated', {
       id: accountUser.id,
       phone: accountUser.phone,
+      email: accountUser.email,
+      authProvider: accountUser.authProvider,
       displayName: accountUser.displayName,
       avatarColor: accountUser.avatarColor,
       avatarUrl: accountUser.avatarUrl,
@@ -226,6 +237,8 @@ export class RealtimeHub {
         ? {
             id: account.id,
             phone: account.phone,
+            email: account.email,
+            authProvider: account.authProvider,
             displayName: account.displayName,
             avatarColor: account.avatarColor,
             avatarUrl: account.avatarUrl,
