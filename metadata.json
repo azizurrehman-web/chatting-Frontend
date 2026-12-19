@@ -1,0 +1,6 @@
+{
+  "name": "HM Chat",
+  "description": "Real-time WhatsApp-style messaging app with voice notes, audio/video sharing, 1-on-1 and group WebRTC calling.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,81 @@
+{
+  "rooms": [
+    {
+      "id": "general",
+      "name": "General",
+      "description": "Team updates, quick questions, and everyday chat.",
+      "kind": "text",
+      "isDm": false,
+      "participants": [],
+      "createdBy": "system",
+      "createdAt": "2026-12-19T01:01:57.278Z"
+    },
+    {
+      "id": "voice-lounge",
+      "name": "Voice Lounge",
+      "description": "Drop in for voice notes, podcasts, or live audio calls.",
+      "kind": "voice",
+      "isDm": false,
+      "participants": [],
+      "createdBy": "system",
+      "createdAt": "2026-12-19T01:41:57.278Z"
+    },
+    {
+      "id": "video-studio",
+      "name": "Video Studio",
+      "description": "Share video clips, demos, and start group video rooms.",
+      "kind": "video",
+      "isDm": false,
+      "participants": [],
+      "createdBy": "system",
+      "createdAt": "2026-12-19T02:21:57.278Z"
+    }
+  ],
+  "messages": {
+    "general": [
+      {
+        "id": "msg_welcome_general",
+        "roomId": "general",
+        "senderId": "system",
+        "senderName": "HM Chat",
+        "senderColor": "#008069",
+        "kind": "system",
+        "text": "Welcome to General. Messages, voice notes, and audio/video clips sync in real time across every connected browser tab or device.",
+        "reactions": {},
+        "readBy": [
+          "usr_1fd6997eea039755"
+        ],
+        "createdAt": "2026-12-19T01:01:57.278Z"
+      }
+    ],
+    "voice-lounge": [
+      {
+        "id": "msg_welcome_voice",
+        "roomId": "voice-lounge",
+        "senderId": "system",
+        "senderName": "HM Chat",
+        "senderColor": "#0F766E",
+        "kind": "system",
+        "text": "Use the microphone button to record a voice note with waveform metadata, or join the group voice call from the top bar.",
+        "reactions": {},
+        "readBy": [],
+        "createdAt": "2026-12-19T01:41:57.278Z"
+      }
+    ],
+    "video-studio": [
+      {
+        "id": "msg_welcome_video",
+        "roomId": "video-studio",
+        "senderId": "system",
+        "senderName": "HM Chat",
+        "senderColor": "#027EB5",
+        "kind": "system",
+        "text": "Record a video message, upload an MP4/WebM clip, or start a live group video call with screen sharing.",
+        "reactions": {},
+        "readBy": [],
+        "createdAt": "2026-12-19T02:21:57.278Z"
+      }
+    ]
+  },
+  "calls": []
+}
